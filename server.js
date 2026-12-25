@@ -43,6 +43,7 @@ const state = {
 };
 const players = new Map(); // id -> player
 const hosts = new Set();
+const banned = new Set(); // id убранных гостей; очищается при сбросе
 
 // Как громкость превращается в очки:
 // клиент присылает v (0..1) — уровень в дБ, приведённый к шкале -50..-10 дБFS.
@@ -118,7 +119,7 @@ function boardMsg(r) {
     msg.names = connected
       .sort((a, b) => b.joinedAt - a.joinedAt)
       .slice(0, 40)
-      .map((p) => p.name);
+      .map((p) => ({ id: p.id, name: p.name }));
   }
   return msg;
 }
@@ -154,6 +155,7 @@ function finish() {
 
 function reset() {
   state.phase = 'lobby';
+  banned.clear();
   for (const p of players.values()) {
     p.in = false;
     p.score = 0;
@@ -182,6 +184,10 @@ wss.on('connection', (ws) => {
 
     switch (msg.t) {
       case 'join': {
+        if (typeof msg.id === 'string' && banned.has(msg.id)) {
+          send(ws, { t: 'kicked' });
+          return;
+        }
         let p = typeof msg.id === 'string' ? players.get(msg.id) : null;
         if (!p) {
           const id =
@@ -249,6 +255,19 @@ wss.on('connection', (ws) => {
           return send(ws, { t: 'err', msg: 'Нет гостей с включённым микрофоном' });
         }
         startRound(msg.duration);
+        break;
+      }
+      case 'kick': {
+        if (!ws.isHost) return;
+        const p = players.get(String(msg.id || ''));
+        if (!p) return;
+        banned.add(p.id);
+        players.delete(p.id);
+        if (p.ws) {
+          send(p.ws, { t: 'kicked' });
+          p.ws.close();
+        }
+        sendBoards(updateRanks());
         break;
       }
       case 'reset': {

@@ -1,257 +1,596 @@
 <!doctype html>
 <html lang="ru">
+
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Кто громче? — главный экран</title>
-<style>
-  :root { --gold:#ffc83d; --pink:#ff4f8b; --bg:#120a1f; }
-  * { box-sizing:border-box; margin:0; }
-  html, body { height:100%; }
-  body {
-    color:#fff; overflow:hidden;
-    background:radial-gradient(circle at 50% -10%, #4a1a73 0%, var(--bg) 60%) fixed;
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-    display:flex; flex-direction:column;
-  }
-  header { padding:2vh 3vw; display:flex; justify-content:space-between; align-items:center; }
-  header h1 { font-size:clamp(28px,4vw,56px); color:var(--gold); }
-  #stat { font-size:clamp(16px,1.8vw,28px); opacity:.8; }
-  #stage { flex:1; position:relative; padding:0 3vw; min-height:0; }
-  .panel { display:none; height:100%; }
-  .panel.on { display:flex; }
-
-  /* лобби */
-  #p-lobby { align-items:center; justify-content:center; gap:5vw; }
-  .qrbox { background:#fff; border-radius:24px; padding:16px; width:min(38vh,34vw); aspect-ratio:1; }
-  .qrbox img { width:100%; height:100%; display:block; }
-  .lobby-right { max-width:42vw; }
-  .lobby-right h2 { font-size:clamp(28px,3.6vw,54px); margin-bottom:1vh; }
-  #url { font-size:clamp(18px,2vw,32px); color:var(--gold); word-break:break-all; margin-bottom:2vh; }
-  #names { display:flex; flex-wrap:wrap; gap:8px; max-height:34vh; overflow:hidden; }
-  #names span { background:#2d1b4a; border-radius:999px; padding:6px 14px; font-size:clamp(14px,1.5vw,24px); animation:pop .3s; }
-  @keyframes pop { from { transform:scale(.5); opacity:0; } }
-  #warn { display:none; margin-top:2vh; color:#ffb4b4; font-size:clamp(14px,1.4vw,22px); }
-
-  /* отсчёт */
-  #p-count { align-items:center; justify-content:center; }
-  #bigcount { font-size:min(55vh,40vw); font-weight:900; color:var(--gold); text-shadow:0 0 80px #ffc83d88; }
-
-  /* игра / результаты */
-  #p-game { flex-direction:column; }
-  #topline { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.5vh; min-height:10vh; }
-  #title { font-size:clamp(26px,4vw,64px); font-weight:800; }
-  #timer { font-size:clamp(40px,7vw,110px); font-weight:900; color:var(--pink); font-variant-numeric:tabular-nums; }
-  #rows { flex:1; display:flex; flex-direction:column; gap:1vh; min-height:0; }
-  .row { flex:1; display:flex; align-items:center; gap:1.5vw; min-height:0; }
-  .row .rk { width:4vw; text-align:center; font-size:clamp(18px,2.6vw,42px); font-weight:800; }
-  .row .nm { width:17vw; font-size:clamp(16px,2.4vw,40px); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .row .bar { flex:1; height:70%; background:#25173b; border-radius:999px; overflow:hidden; }
-  .row .bar i {
-    display:block; height:100%; width:0; border-radius:999px;
-    background:linear-gradient(90deg,var(--pink),var(--gold)); transition:width .25s ease-out, filter .15s;
-  }
-  .row .sc { width:8vw; text-align:right; font-size:clamp(18px,2.6vw,42px); font-weight:800; font-variant-numeric:tabular-nums; color:var(--gold); }
-  .row.empty { visibility:hidden; }
-  body.results .row:first-child .nm, body.results .row:first-child .rk { color:var(--gold); }
-
-  /* управление */
-  footer {
-    padding:1.5vh 3vw; display:flex; gap:12px; align-items:center; justify-content:center;
-    opacity:.35; transition:opacity .2s;
-  }
-  footer:hover { opacity:1; }
-  footer select, footer button {
-    font-size:18px; padding:10px 18px; border-radius:10px; border:0; font-weight:700;
-  }
-  footer button { background:var(--gold); color:#2a1500; cursor:pointer; }
-  footer button.sec { background:#3a2a55; color:#fff; }
-  footer button:disabled { opacity:.4; cursor:default; }
-  footer label { font-size:16px; }
-  #toast {
-    position:fixed; left:50%; top:3vh; transform:translateX(-50%);
-    background:#ff4f8b; padding:12px 24px; border-radius:12px; font-size:20px; display:none;
-  }
-  canvas#confetti { position:fixed; inset:0; pointer-events:none; }
-</style>
-</head>
-<body>
-<header>
-  <h1>🔊 Кто громче?</h1>
-  <div id="stat">Подключение…</div>
-</header>
-
-<div id="stage">
-  <section id="p-lobby" class="panel on">
-    <div class="qrbox"><img id="qr" alt="QR"></div>
-    <div class="lobby-right">
-      <h2>Сканируйте QR-код и&nbsp;заходите в&nbsp;игру</h2>
-      <div id="url"></div>
-      <div id="names"></div>
-      <div id="warn">⚠ Страница открыта не по https — на телефонах не включится микрофон. Откройте публичную https-ссылку или добавьте <b>?url=https://ваш-адрес</b> к адресу этой страницы.</div>
-    </div>
-  </section>
-
-  <section id="p-count" class="panel"><div id="bigcount">3</div></section>
-
-  <section id="p-game" class="panel">
-    <div id="topline"><div id="title">КРИЧИМ!</div><div id="timer"></div></div>
-    <div id="rows"></div>
-  </section>
-</div>
-
-<footer>
-  <label>Длительность:
-    <select id="dur">
-      <option>5</option><option selected>10</option><option>15</option><option>20</option><option>30</option>
-    </select> сек
-  </label>
-  <button id="startBtn">▶ Старт (Пробел)</button>
-  <button id="resetBtn" class="sec">↺ Сброс (R)</button>
-</footer>
-<div id="toast"></div>
-<canvas id="confetti"></canvas>
-
-<script>
-const $ = (s) => document.querySelector(s);
-const q = new URLSearchParams(location.search);
-const guestUrl = q.get('url') || location.origin + '/';
-$('#qr').src = '/qr.svg?url=' + encodeURIComponent(guestUrl);
-$('#url').textContent = guestUrl.replace(/^https?:\/\//, '');
-if (location.protocol !== 'https:' && !q.get('url')) $('#warn').style.display = 'block';
-
-let ws, phase = 'lobby', pin = q.get('pin') || '';
-let endCountdown = 0, endActive = 0, lastBoard = null;
-
-// строки рейтинга
-const rowsEl = $('#rows');
-for (let i = 0; i < 10; i++) {
-  const r = document.createElement('div');
-  r.className = 'row empty';
-  r.innerHTML = '<span class="rk"></span><span class="nm"></span><div class="bar"><i></i></div><span class="sc"></span>';
-  rowsEl.appendChild(r);
-}
-const medals = ['🥇', '🥈', '🥉'];
-
-function renderRows(top) {
-  const max = Math.max(1, ...top.map((p) => p.score));
-  [...rowsEl.children].forEach((row, i) => {
-    const p = top[i];
-    row.classList.toggle('empty', !p);
-    if (!p) return;
-    row.querySelector('.rk').textContent = medals[i] || i + 1;
-    row.querySelector('.nm').textContent = p.name;
-    row.querySelector('.sc').textContent = p.score;
-    const bar = row.querySelector('.bar i');
-    bar.style.width = Math.max(1, (p.score / max) * 100) + '%';
-    bar.style.filter = 'brightness(' + (0.85 + p.lvl * 0.5).toFixed(2) + ')';
-  });
-}
-
-function setPanel() {
-  $('#p-lobby').classList.toggle('on', phase === 'lobby');
-  $('#p-count').classList.toggle('on', phase === 'countdown');
-  $('#p-game').classList.toggle('on', phase === 'active' || phase === 'results');
-  document.body.classList.toggle('results', phase === 'results');
-  $('#startBtn').disabled = phase !== 'lobby';
-}
-
-function updateTitle() {
-  if (phase === 'active') { $('#title').textContent = 'КРИЧИМ! 📣'; return; }
-  if (phase === 'results') {
-    const w = lastBoard && lastBoard.top[0];
-    $('#title').textContent = w && w.score > 0 ? '🏆 Победитель: ' + w.name : 'Никто не кричал 😅';
-    $('#timer').textContent = '';
-  }
-}
-
-function connect() {
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host);
-  ws.onopen = () => ws.send(JSON.stringify({ t: 'host', pin }));
-  ws.onclose = () => { $('#stat').textContent = 'Нет связи, переподключаюсь…'; setTimeout(connect, 1000); };
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m.t === 'host_err') {
-      pin = prompt('PIN тамады:') || '';
-      ws.send(JSON.stringify({ t: 'host', pin }));
-    } else if (m.t === 'err') {
-      toast(m.msg);
-    } else if (m.t === 'phase') {
-      const prev = phase;
-      phase = m.phase;
-      endCountdown = performance.now() + m.countdownMs;
-      endActive = performance.now() + m.remainingMs;
-      setPanel();
-      updateTitle();
-      if (phase === 'results' && prev !== 'results' && lastBoard && lastBoard.top[0] && lastBoard.top[0].score > 0) {
-        setTimeout(confetti, 200);
-      }
-    } else if (m.t === 'board') {
-      lastBoard = m;
-      $('#stat').textContent = 'Подключено: ' + m.total + ' · с микрофоном: ' + m.ready;
-      if (m.names) {
-        const box = $('#names');
-        if (box.dataset.k !== m.names.join('|')) {
-          box.dataset.k = m.names.join('|');
-          box.innerHTML = '';
-          m.names.forEach((n) => { const s = document.createElement('span'); s.textContent = n; box.appendChild(s); });
-        }
-      }
-      if (phase === 'active' || phase === 'results') { renderRows(m.top); updateTitle(); }
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Кто громче? — главный экран</title>
+  <style>
+    :root {
+      --gold: #ffc83d;
+      --pink: #ff4f8b;
+      --bg: #120a1f;
     }
-  };
-}
 
-(function loop() {
-  const now = performance.now();
-  if (phase === 'countdown') {
-    const n = Math.ceil(Math.max(0, endCountdown - now) / 1000);
-    $('#bigcount').textContent = n > 0 ? n : '🔥';
-  }
-  if (phase === 'active') {
-    $('#timer').textContent = (Math.max(0, endActive - now) / 1000).toFixed(1);
-  }
-  requestAnimationFrame(loop);
-})();
+    * {
+      box-sizing: border-box;
+      margin: 0;
+    }
 
-// управление
-function start() { if (phase === 'lobby') ws.send(JSON.stringify({ t: 'start', duration: +$('#dur').value })); }
-function reset() { ws.send(JSON.stringify({ t: 'reset' })); }
-$('#startBtn').onclick = start;
-$('#resetBtn').onclick = reset;
-addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'SELECT') return;
-  if (e.code === 'Space') { e.preventDefault(); phase === 'results' ? reset() : start(); }
-  if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') reset();
-});
-function toast(t) {
-  const el = $('#toast'); el.textContent = t; el.style.display = 'block';
-  setTimeout(() => (el.style.display = 'none'), 3000);
-}
+    html,
+    body {
+      height: 100%;
+    }
 
-// конфетти
-function confetti() {
-  const c = $('#confetti'), ctx = c.getContext('2d');
-  c.width = innerWidth; c.height = innerHeight;
-  const cols = ['#ffc83d', '#ff4f8b', '#4ade80', '#60a5fa', '#fff'];
-  const ps = Array.from({ length: 220 }, () => ({
-    x: Math.random() * c.width, y: -Math.random() * c.height * 0.6,
-    vx: (Math.random() - 0.5) * 4, vy: 3 + Math.random() * 5,
-    s: 6 + Math.random() * 8, col: cols[(Math.random() * cols.length) | 0], r: Math.random() * 6,
-  }));
-  const t0 = performance.now();
-  (function f(t) {
-    ctx.clearRect(0, 0, c.width, c.height);
-    ps.forEach((p) => {
-      p.x += p.vx; p.y += p.vy; p.r += 0.15;
-      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
-      ctx.fillStyle = p.col; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+    body {
+      color: #fff;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% -10%, #4a1a73 0%, var(--bg) 60%) fixed;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 2vh 3vw;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    header h1 {
+      font-size: clamp(28px, 4vw, 56px);
+      color: var(--gold);
+    }
+
+    #stat {
+      font-size: clamp(16px, 1.8vw, 28px);
+      opacity: .8;
+    }
+
+    #stage {
+      flex: 1;
+      position: relative;
+      padding: 0 3vw;
+      min-height: 0;
+    }
+
+    .panel {
+      display: none;
+      height: 100%;
+    }
+
+    .panel.on {
+      display: flex;
+    }
+
+    /* лобби */
+    #p-lobby {
+      align-items: center;
+      justify-content: center;
+      gap: 5vw;
+    }
+
+    .qrbox {
+      background: #fff;
+      border-radius: 24px;
+      padding: 16px;
+      width: min(38vh, 34vw);
+      aspect-ratio: 1;
+    }
+
+    .qrbox img {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .lobby-right {
+      max-width: 42vw;
+    }
+
+    .lobby-right h2 {
+      font-size: clamp(28px, 3.6vw, 54px);
+      margin-bottom: 1vh;
+    }
+
+    #url {
+      font-size: clamp(18px, 2vw, 32px);
+      color: var(--gold);
+      word-break: break-all;
+      margin-bottom: 2vh;
+    }
+
+    #names {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      max-height: 34vh;
+      overflow: hidden;
+    }
+
+    #names span {
+      background: #2d1b4a;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: clamp(14px, 1.5vw, 24px);
+      animation: pop .3s;
+    }
+
+    @keyframes pop {
+      from {
+        transform: scale(.5);
+        opacity: 0;
+      }
+    }
+
+    #names span {
+      cursor: pointer;
+    }
+
+    #names span:hover {
+      background: #6b2a55;
+    }
+
+    #names span b {
+      display: none;
+      margin-left: 8px;
+      color: #ff8a8a;
+    }
+
+    #names span:hover b {
+      display: inline;
+    }
+
+    .row .kick {
+      width: 3vw;
+      flex: none;
+      background: none;
+      border: 0;
+      color: #ff8a8a;
+      cursor: pointer;
+      font-size: clamp(16px, 2vw, 32px);
+      opacity: 0;
+      transition: opacity .15s;
+    }
+
+    .row:hover .kick {
+      opacity: 1;
+    }
+
+    #warn {
+      display: none;
+      margin-top: 2vh;
+      color: #ffb4b4;
+      font-size: clamp(14px, 1.4vw, 22px);
+    }
+
+    /* отсчёт */
+    #p-count {
+      align-items: center;
+      justify-content: center;
+    }
+
+    #bigcount {
+      font-size: min(55vh, 40vw);
+      font-weight: 900;
+      color: var(--gold);
+      text-shadow: 0 0 80px #ffc83d88;
+    }
+
+    /* игра / результаты */
+    #p-game {
+      flex-direction: column;
+    }
+
+    #topline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.5vh;
+      min-height: 10vh;
+    }
+
+    #title {
+      font-size: clamp(26px, 4vw, 64px);
+      font-weight: 800;
+    }
+
+    #timer {
+      font-size: clamp(40px, 7vw, 110px);
+      font-weight: 900;
+      color: var(--pink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    #rows {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 1vh;
+      min-height: 0;
+    }
+
+    .row {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 1.5vw;
+      min-height: 0;
+    }
+
+    .row .rk {
+      width: 4vw;
+      text-align: center;
+      font-size: clamp(18px, 2.6vw, 42px);
+      font-weight: 800;
+    }
+
+    .row .nm {
+      width: 17vw;
+      font-size: clamp(16px, 2.4vw, 40px);
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .row .bar {
+      flex: 1;
+      height: 70%;
+      background: #25173b;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .row .bar i {
+      display: block;
+      height: 100%;
+      width: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--pink), var(--gold));
+      transition: width .25s ease-out, filter .15s;
+    }
+
+    /* лошадка на конце полоски */
+    .row .bar i {
+      position: relative;
+      min-width: 5.5vh;
+    }
+
+    .horse {
+      position: absolute;
+      right: .4vh;
+      top: 50%;
+      line-height: 1;
+      font-size: clamp(22px, 4.4vh, 60px);
+      transform: translateY(-50%) scaleX(var(--flip, -1));
+      animation: gallop var(--dur, .6s) ease-in-out infinite alternate;
+      filter: drop-shadow(0 2px 3px #0006);
+    }
+
+    @keyframes gallop {
+      from {
+        transform: translateY(-38%) rotate(-7deg) scaleX(var(--flip, -1));
+      }
+
+      to {
+        transform: translateY(-62%) rotate(7deg) scaleX(var(--flip, -1));
+      }
+    }
+
+    body.results .horse {
+      animation: none;
+    }
+
+    body.results .row:first-child .horse::after {
+      content: '👑';
+      position: absolute;
+      left: 50%;
+      top: -45%;
+      font-size: .6em;
+      transform: translateX(-50%) scaleX(var(--flip, -1));
+    }
+
+    @media (prefers-reduced-motion:reduce) {
+      .horse {
+        animation: none;
+      }
+    }
+
+    .row .sc {
+      width: 8vw;
+      text-align: right;
+      font-size: clamp(18px, 2.6vw, 42px);
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--gold);
+    }
+
+    .row.empty {
+      visibility: hidden;
+    }
+
+    body.results .row:first-child .nm,
+    body.results .row:first-child .rk {
+      color: var(--gold);
+    }
+
+    /* управление */
+    footer {
+      padding: 1.5vh 3vw;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: center;
+      opacity: .35;
+      transition: opacity .2s;
+    }
+
+    footer:hover {
+      opacity: 1;
+    }
+
+    footer select,
+    footer button {
+      font-size: 18px;
+      padding: 10px 18px;
+      border-radius: 10px;
+      border: 0;
+      font-weight: 700;
+    }
+
+    footer button {
+      background: var(--gold);
+      color: #2a1500;
+      cursor: pointer;
+    }
+
+    footer button.sec {
+      background: #3a2a55;
+      color: #fff;
+    }
+
+    footer button:disabled {
+      opacity: .4;
+      cursor: default;
+    }
+
+    footer label {
+      font-size: 16px;
+    }
+
+    #toast {
+      position: fixed;
+      left: 50%;
+      top: 3vh;
+      transform: translateX(-50%);
+      background: #ff4f8b;
+      padding: 12px 24px;
+      border-radius: 12px;
+      font-size: 20px;
+      display: none;
+    }
+
+    canvas#confetti {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>🔊 Кто громче?</h1>
+    <div id="stat">Подключение…</div>
+  </header>
+
+  <div id="stage">
+    <section id="p-lobby" class="panel on">
+      <div class="qrbox"><img id="qr" alt="QR"></div>
+      <div class="lobby-right">
+        <h2>Сканируйте QR-код и&nbsp;заходите в&nbsp;игру</h2>
+        <div id="url"></div>
+        <div id="names"></div>
+        <div id="warn">⚠ Страница открыта не по https — на телефонах не включится микрофон. Откройте публичную
+          https-ссылку или добавьте <b>?url=https://ваш-адрес</b> к адресу этой страницы.</div>
+      </div>
+    </section>
+
+    <section id="p-count" class="panel">
+      <div id="bigcount">3</div>
+    </section>
+
+    <section id="p-game" class="panel">
+      <div id="topline">
+        <div id="title">КРИЧИМ!</div>
+        <div id="timer"></div>
+      </div>
+      <div id="rows"></div>
+    </section>
+  </div>
+
+  <footer>
+    <label>Длительность:
+      <select id="dur">
+        <option>5</option>
+        <option selected>10</option>
+        <option>15</option>
+        <option>20</option>
+        <option>30</option>
+      </select> сек
+    </label>
+    <button id="startBtn">▶ Старт (Пробел)</button>
+    <button id="resetBtn" class="sec">↺ Сброс (R)</button>
+  </footer>
+  <div id="toast"></div>
+  <canvas id="confetti"></canvas>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const q = new URLSearchParams(location.search);
+    const guestUrl = q.get('url') || location.origin + '/';
+    $('#qr').src = '/qr.svg?url=' + encodeURIComponent(guestUrl);
+    $('#url').textContent = guestUrl.replace(/^https?:\/\//, '');
+    if (location.protocol !== 'https:' && !q.get('url')) $('#warn').style.display = 'block';
+
+    let ws, phase = 'lobby', pin = q.get('pin') || '';
+    let endCountdown = 0, endActive = 0, lastBoard = null;
+
+    // строки рейтинга
+    const rowsEl = $('#rows');
+    for (let i = 0; i < 10; i++) {
+      const r = document.createElement('div');
+      r.className = 'row empty';
+      r.innerHTML = '<span class="rk"></span><span class="nm"></span><div class="bar"><i><span class="horse">🐎</span></i></div><span class="sc"></span><button class="kick" title="Убрать из игры">✕</button>';
+      rowsEl.appendChild(r);
+    }
+    const medals = ['🥇', '🥈', '🥉'];
+
+    function renderRows(top) {
+      const max = Math.max(1, ...top.map((p) => p.score));
+      [...rowsEl.children].forEach((row, i) => {
+        const p = top[i];
+        row.classList.toggle('empty', !p);
+        if (!p) return;
+        row.dataset.id = p.id;
+        row.dataset.name = p.name;
+        row.querySelector('.rk').textContent = medals[i] || i + 1;
+        row.querySelector('.nm').textContent = p.name;
+        row.querySelector('.sc').textContent = p.score;
+        const bar = row.querySelector('.bar i');
+        bar.style.width = Math.max(1, (p.score / max) * 100) + '%';
+        bar.style.setProperty('--dur', (0.7 - p.lvl * 0.5).toFixed(2) + 's');
+        bar.style.filter = 'brightness(' + (0.85 + p.lvl * 0.5).toFixed(2) + ')';
+      });
+    }
+
+    function setPanel() {
+      $('#p-lobby').classList.toggle('on', phase === 'lobby');
+      $('#p-count').classList.toggle('on', phase === 'countdown');
+      $('#p-game').classList.toggle('on', phase === 'active' || phase === 'results');
+      document.body.classList.toggle('results', phase === 'results');
+      $('#startBtn').disabled = phase !== 'lobby';
+    }
+
+    function updateTitle() {
+      if (phase === 'active') { $('#title').textContent = 'КРИЧИМ! 📣'; return; }
+      if (phase === 'results') {
+        const w = lastBoard && lastBoard.top[0];
+        $('#title').textContent = w && w.score > 0 ? '🏆 Победитель: ' + w.name : 'Никто не кричал 😅';
+        $('#timer').textContent = '';
+      }
+    }
+
+    function connect() {
+      ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host);
+      ws.onopen = () => ws.send(JSON.stringify({ t: 'host', pin }));
+      ws.onclose = () => { $('#stat').textContent = 'Нет связи, переподключаюсь…'; setTimeout(connect, 1000); };
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.t === 'host_err') {
+          pin = prompt('PIN тамады:') || '';
+          ws.send(JSON.stringify({ t: 'host', pin }));
+        } else if (m.t === 'err') {
+          toast(m.msg);
+        } else if (m.t === 'phase') {
+          const prev = phase;
+          phase = m.phase;
+          endCountdown = performance.now() + m.countdownMs;
+          endActive = performance.now() + m.remainingMs;
+          setPanel();
+          updateTitle();
+          if (phase === 'results' && prev !== 'results' && lastBoard && lastBoard.top[0] && lastBoard.top[0].score > 0) {
+            setTimeout(confetti, 200);
+          }
+        } else if (m.t === 'board') {
+          lastBoard = m;
+          $('#stat').textContent = 'Подключено: ' + m.total + ' · с микрофоном: ' + m.ready;
+          if (m.names) {
+            const box = $('#names');
+            const key = m.names.map((n) => n.id + n.name).join('|');
+            if (box.dataset.k !== key) {
+              box.dataset.k = key;
+              box.innerHTML = '';
+              m.names.forEach((n) => {
+                const s = document.createElement('span');
+                s.title = 'Нажмите, чтобы убрать';
+                s.dataset.id = n.id;
+                s.dataset.name = n.name;
+                s.append(n.name);
+                const x = document.createElement('b'); x.textContent = '✕'; s.appendChild(x);
+                box.appendChild(s);
+              });
+            }
+          }
+          if (phase === 'active' || phase === 'results') { renderRows(m.top); updateTitle(); }
+        }
+      };
+    }
+
+    (function loop() {
+      const now = performance.now();
+      if (phase === 'countdown') {
+        const n = Math.ceil(Math.max(0, endCountdown - now) / 1000);
+        $('#bigcount').textContent = n > 0 ? n : '🔥';
+      }
+      if (phase === 'active') {
+        $('#timer').textContent = (Math.max(0, endActive - now) / 1000).toFixed(1);
+      }
+      requestAnimationFrame(loop);
+    })();
+
+    // управление
+    function start() { if (phase === 'lobby') ws.send(JSON.stringify({ t: 'start', duration: +$('#dur').value })); }
+    function reset() { ws.send(JSON.stringify({ t: 'reset' })); }
+    function kick(id, name) {
+      if (id && confirm('Убрать «' + name + '» из игры?')) ws.send(JSON.stringify({ t: 'kick', id }));
+    }
+    $('#names').addEventListener('click', (e) => {
+      const s = e.target.closest('span');
+      if (s) kick(s.dataset.id, s.dataset.name);
     });
-    if (t - t0 < 5000) requestAnimationFrame(f); else ctx.clearRect(0, 0, c.width, c.height);
-  })(t0);
-}
+    rowsEl.addEventListener('click', (e) => {
+      const b = e.target.closest('.kick');
+      if (b) { const r = b.closest('.row'); kick(r.dataset.id, r.dataset.name); }
+    });
+    $('#startBtn').onclick = start;
+    $('#resetBtn').onclick = reset;
+    addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'SELECT') return;
+      if (e.code === 'Space') { e.preventDefault(); phase === 'results' ? reset() : start(); }
+      if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') reset();
+    });
+    function toast(t) {
+      const el = $('#toast'); el.textContent = t; el.style.display = 'block';
+      setTimeout(() => (el.style.display = 'none'), 3000);
+    }
 
-connect();
-</script>
+    // конфетти
+    function confetti() {
+      const c = $('#confetti'), ctx = c.getContext('2d');
+      c.width = innerWidth; c.height = innerHeight;
+      const cols = ['#ffc83d', '#ff4f8b', '#4ade80', '#60a5fa', '#fff'];
+      const ps = Array.from({ length: 220 }, () => ({
+        x: Math.random() * c.width, y: -Math.random() * c.height * 0.6,
+        vx: (Math.random() - 0.5) * 4, vy: 3 + Math.random() * 5,
+        s: 6 + Math.random() * 8, col: cols[(Math.random() * cols.length) | 0], r: Math.random() * 6,
+      }));
+      const t0 = performance.now();
+      (function f(t) {
+        ctx.clearRect(0, 0, c.width, c.height);
+        ps.forEach((p) => {
+          p.x += p.vx; p.y += p.vy; p.r += 0.15;
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+          ctx.fillStyle = p.col; ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore();
+        });
+        if (t - t0 < 5000) requestAnimationFrame(f); else ctx.clearRect(0, 0, c.width, c.height);
+      })(t0);
+    }
+
+    connect();
+  </script>
 </body>
+
 </html>
