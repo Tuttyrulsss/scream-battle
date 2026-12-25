@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Кто громче?</title>
+<style>
+  :root { --gold:#ffc83d; --pink:#ff4f8b; --bg:#120a1f; }
+  * { box-sizing:border-box; margin:0; -webkit-tap-highlight-color:transparent; }
+  body {
+    min-height:100dvh; color:#fff; text-align:center;
+    background:radial-gradient(circle at 50% 0%, #3d1561 0%, var(--bg) 65%) fixed;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    display:flex; align-items:center; justify-content:center; padding:24px;
+  }
+  main { width:100%; max-width:420px; }
+  .screen { display:none; flex-direction:column; align-items:center; gap:16px; }
+  .screen.on { display:flex; }
+  .emoji { font-size:72px; }
+  h1 { font-size:34px; color:var(--gold); }
+  h2 { font-size:28px; }
+  .sub { opacity:.75; font-size:17px; line-height:1.4; }
+  .err { color:#ff8a8a; min-height:1.2em; font-size:15px; }
+  input {
+    width:100%; padding:16px; font-size:20px; border-radius:14px; text-align:center;
+    border:2px solid #5b3a85; background:#1d1230; color:#fff; outline:none;
+  }
+  input:focus { border-color:var(--gold); }
+  button {
+    width:100%; padding:18px; font-size:22px; font-weight:700; border:0; border-radius:14px;
+    background:linear-gradient(135deg,var(--gold),#ff9a3d); color:#2a1500;
+  }
+  button:active { transform:scale(.98); }
+  .meter { width:100%; height:18px; border-radius:9px; background:#2a1b42; overflow:hidden; }
+  .meter i { display:block; height:100%; width:0; background:linear-gradient(90deg,#4ade80,var(--gold),var(--pink)); transition:width .06s linear; }
+  .huge { font-size:140px; font-weight:900; color:var(--gold); line-height:1; }
+  .pulse { font-size:48px; color:var(--pink); animation:pulse .5s infinite alternate; }
+  @keyframes pulse { to { transform:scale(1.12); } }
+  .orb { width:240px; height:240px; display:flex; align-items:center; justify-content:center; }
+  .orb i {
+    display:block; width:150px; height:150px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, #fff3, var(--pink) 60%, #b0124b);
+    box-shadow:0 0 60px var(--pink); transform:scale(.5); transition:transform .06s linear;
+  }
+  .timer { font-size:56px; font-weight:800; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <section id="s-join" class="screen on">
+    <div class="emoji">📣</div>
+    <h1>Кто громче?</h1>
+    <p class="sub">Введите имя и разрешите доступ к микрофону</p>
+    <input id="name" maxlength="20" placeholder="Ваше имя" autocomplete="off">
+    <button id="joinBtn">Войти в игру</button>
+    <p id="err" class="err"></p>
+  </section>
+
+  <section id="s-wait" class="screen">
+    <div class="emoji">🎤</div>
+    <h2 id="waitTitle">Ждите команду тамады</h2>
+    <p class="sub" id="waitSub">Микрофон включён. Скажите что-нибудь — полоска должна двигаться.</p>
+    <div class="meter"><i id="mbar"></i></div>
+  </section>
+
+  <section id="s-count" class="screen">
+    <p class="sub">Приготовьтесь!</p>
+    <div id="cnum" class="huge">3</div>
+  </section>
+
+  <section id="s-go" class="screen">
+    <div class="pulse">КРИЧИ!</div>
+    <div class="orb"><i id="orb"></i></div>
+    <div class="timer" id="gtime">10.0</div>
+    <p class="sub">Ваши очки: <b id="gscore">0</b></p>
+  </section>
+
+  <section id="s-res" class="screen">
+    <div class="emoji" id="rEmoji">🏆</div>
+    <h2 id="rTitle">Ваше место</h2>
+    <div class="huge" id="rRank">1</div>
+    <p class="sub"><b id="rScore">0</b> очков · участников: <span id="rTotal">0</span></p>
+  </section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const screens = ['join', 'wait', 'count', 'go', 'res'];
+function show(name) {
+  screens.forEach((s) => $('#s-' + s).classList.toggle('on', s === name));
+}
+
+let ws, analyser, buf;
+let myId = localStorage.getItem('pid') || '';
+let myName = localStorage.getItem('pname') || '';
+let micOk = false;
+let phase = 'lobby';
+let endCountdown = 0, endActive = 0;
+let me = { in: false, score: 0, rank: 0, total: 0 };
+let level = 0; // 0..1 для отображения
+
+$('#name').value = myName;
+
+// ---------- Микрофон ----------
+async function initMic() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Для микрофона нужна защищённая ссылка (https://).');
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream);
+  analyser = ctx.createAnalyser();
+  analyser.fftSize = 1024;
+  src.connect(analyser);
+  buf = new Float32Array(analyser.fftSize);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { ctx.resume(); getWakeLock(); }
+  });
+}
+
+// Уровень в дБ → 0..1 (-50 дБ = 0, -10 дБ = 1)
+function readLevel() {
+  analyser.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+  const rms = Math.sqrt(sum / buf.length);
+  const db = 20 * Math.log10(rms + 1e-9);
+  return Math.min(1, Math.max(0, (db + 50) / 40));
+}
+
+setInterval(() => {
+  if (!micOk) return;
+  const v = readLevel();
+  level = v;
+  if (phase === 'active' && me.in && ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({ t: 'lvl', v: +v.toFixed(3) }));
+  }
+}, 80);
+
+let wakeLock;
+async function getWakeLock() {
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+
+// ---------- Соединение ----------
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(proto + '://' + location.host);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ t: 'join', id: myId, name: myName }));
+    ws.send(JSON.stringify({ t: 'mic', ok: micOk }));
+  };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'welcome') {
+      myId = m.id;
+      localStorage.setItem('pid', myId);
+    } else if (m.t === 'phase') {
+      phase = m.phase;
+      endCountdown = performance.now() + m.countdownMs;
+      endActive = performance.now() + m.remainingMs;
+      render();
+    } else if (m.t === 'me') {
+      me = m;
+      render();
+    }
+  };
+  ws.onclose = () => setTimeout(connect, 1000);
+}
+
+// ---------- Экраны ----------
+function render() {
+  if (!micOk) return show('join');
+  if (phase === 'lobby') {
+    $('#waitTitle').textContent = 'Ждите команду тамады';
+    $('#waitSub').textContent = 'Микрофон включён. Скажите что-нибудь — полоска должна двигаться.';
+    return show('wait');
+  }
+  if (!me.in && phase !== 'results') {
+    $('#waitTitle').textContent = 'Раунд уже идёт';
+    $('#waitSub').textContent = 'Вы подключились поздно — участвуйте в следующем раунде.';
+    return show('wait');
+  }
+  if (phase === 'countdown') return show('count');
+  if (phase === 'active') { $('#gscore').textContent = me.score; return show('go'); }
+  if (phase === 'results') {
+    if (!me.in) {
+      $('#waitTitle').textContent = 'Раунд завершён';
+      $('#waitSub').textContent = 'Смотрите результаты на экране!';
+      return show('wait');
+    }
+    $('#rRank').textContent = me.rank;
+    $('#rScore').textContent = me.score;
+    $('#rTotal').textContent = me.total;
+    $('#rEmoji').textContent = me.rank === 1 ? '🏆' : me.rank <= 3 ? '🥈' : '🔊';
+    $('#rTitle').textContent = me.rank === 1 ? 'Вы победили!' : 'Ваше место';
+    return show('res');
+  }
+}
+
+(function loop() {
+  const now = performance.now();
+  $('#mbar').style.width = Math.round(level * 100) + '%';
+  $('#orb').style.transform = 'scale(' + (0.5 + level * 1.1).toFixed(2) + ')';
+  if (phase === 'countdown') {
+    const n = Math.ceil(Math.max(0, endCountdown - now) / 1000);
+    $('#cnum').textContent = n > 0 ? n : '!';
+  }
+  if (phase === 'active') {
+    $('#gtime').textContent = (Math.max(0, endActive - now) / 1000).toFixed(1);
+    $('#gscore').textContent = me.score;
+  }
+  requestAnimationFrame(loop);
+})();
+
+// ---------- Вход ----------
+$('#joinBtn').onclick = async () => {
+  const name = $('#name').value.trim();
+  if (!name) { $('#err').textContent = 'Введите имя'; return; }
+  $('#err').textContent = '';
+  try {
+    await initMic();
+  } catch (e) {
+    $('#err').textContent = e.name === 'NotAllowedError'
+      ? 'Нужно разрешить доступ к микрофону в настройках браузера.'
+      : (e.message || 'Не удалось включить микрофон');
+    return;
+  }
+  micOk = true;
+  myName = name;
+  localStorage.setItem('pname', name);
+  getWakeLock();
+  connect();
+  render();
+};
+</script>
+</body>
+</html>
