@@ -170,6 +170,8 @@
       <div class="emoji">📣</div>
       <h1>Кто громче?</h1>
       <p class="sub">Введите имя и разрешите доступ к микрофону</p>
+      <input id="roomCode" maxlength="8" placeholder="Код комнаты" autocomplete="off" autocapitalize="characters"
+        style="display:none">
       <input id="name" maxlength="20" placeholder="Ваше имя" autocomplete="off">
       <button id="joinBtn">Войти в игру</button>
       <p id="err" class="err"></p>
@@ -214,6 +216,10 @@
     let myName = localStorage.getItem('pname') || '';
     let micOk = false;
     let kicked = false;
+    const urlRoom = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
+    let room = urlRoom;
+    let joined = false, retry = true;
+    if (!urlRoom) $('#roomCode').style.display = 'block';
     let phase = 'lobby';
     let endCountdown = 0, endActive = 0;
     let me = { in: false, score: 0, rank: 0, total: 0 };
@@ -269,9 +275,9 @@
     // ---------- Соединение ----------
     function connect() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      ws = new WebSocket(proto + '://' + location.host);
+      const mine = (ws = new WebSocket(proto + '://' + location.host));
       ws.onopen = () => {
-        ws.send(JSON.stringify({ t: 'join', id: myId, name: myName }));
+        ws.send(JSON.stringify({ t: 'join', room, id: myId, name: myName }));
         ws.send(JSON.stringify({ t: 'mic', ok: micOk }));
       };
       ws.onmessage = (e) => {
@@ -279,7 +285,17 @@
         if (m.t === 'kicked') {
           kicked = true;
           render();
+        } else if (m.t === 'no_room') {
+          if (!joined) {
+            // неверный код: возвращаем на экран входа
+            retry = false;
+            $('#roomCode').style.display = 'block';
+            $('#err').textContent = 'Комната не найдена. Проверьте код.';
+            show('join');
+          }
+          ws.close(); // если сервер перезапускался, страница сама переподключится
         } else if (m.t === 'welcome') {
+          joined = true;
           myId = m.id;
           localStorage.setItem('pid', myId);
         } else if (m.t === 'phase') {
@@ -292,7 +308,7 @@
           render();
         }
       };
-      ws.onclose = () => { if (!kicked) setTimeout(connect, 1000); };
+      ws.onclose = () => { if (mine === ws && retry && !kicked) setTimeout(connect, 1000); };
     }
 
     // ---------- Экраны ----------
@@ -348,10 +364,12 @@
     // ---------- Вход ----------
     $('#joinBtn').onclick = async () => {
       const name = $('#name').value.trim();
+      const code = ($('#roomCode').value.trim().toUpperCase()) || urlRoom;
+      if (!code) { $('#err').textContent = 'Введите код комнаты'; return; }
       if (!name) { $('#err').textContent = 'Введите имя'; return; }
       $('#err').textContent = '';
       try {
-        await initMic();
+        if (!micOk) await initMic();
       } catch (e) {
         $('#err').textContent = e.name === 'NotAllowedError'
           ? 'Нужно разрешить доступ к микрофону в настройках браузера.'
@@ -359,6 +377,9 @@
         return;
       }
       micOk = true;
+      room = code;
+      retry = true;
+      joined = false;
       myName = name;
       localStorage.setItem('pname', name);
       getWakeLock();
